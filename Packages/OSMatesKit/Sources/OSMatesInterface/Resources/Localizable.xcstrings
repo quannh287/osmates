@@ -5302,6 +5302,19 @@
     "Pull a template" : {
 
     },
+    "Pulled" : {
+
+    },
+    "Pulled from %@ (%@)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Pulled from %1$@ (%2$@)"
+          }
+        }
+      }
+    },
     "Push a template" : {
 
     },

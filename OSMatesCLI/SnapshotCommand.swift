@@ -245,6 +245,9 @@ enum Snapshots {
             `osmates vm compact` first avoids that.
             """)
 
+}
+
+extension SnapshotCommand {
     // The same machine on another Mac, through an OCI registry (ADR-0260).
     struct Push: AsyncParsableCommand, JSONCommand {
         static let configuration = CommandConfiguration(
