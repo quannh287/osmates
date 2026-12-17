@@ -267,3 +267,4 @@ and 0137 to 0140 were never used.
 | 0257 | [The machine page is led by its screen, with the next step beside its name](0257-the-machine-page-is-led-by-its-screen.md) | accepted |
 | 0258 | [New Machine asks only what a system needs, beside the list of systems](0258-new-machine-asks-only-what-a-system-needs.md) | accepted |
 | 0259 | [Dialogs are as tall as what they ask, and Agents are plain pages](0259-dialogs-and-agents-pages-are-plain-pages.md) | accepted |
+| 0260 | [A snapshot goes to another Mac through a registry and comes back as a snapshot of the same machine](0260-snapshots-through-oci-registries.md) | proposed |
