@@ -162,6 +162,7 @@ export const ERROR_CODES: ReadonlySet<string> = new Set([
     'shortcutsNotOnThisGuest',
     'snapshotFailed',
     'snapshotNameInUse',
+    'snapshotNotPushed',
     'soundNotOnThisMachine',
     'sshHostKeyChanged',
     'sshHostKeysUnreadable',

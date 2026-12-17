@@ -5,7 +5,8 @@ import OSMatesDomain
 import OSMatesStorage
 import Testing
 
-// A template's files as a push reads them, and a pull's folder until it joins the library (ADR-0186).
+// A template's files as a push reads them, and a pull's folder until it joins the library (ADR-0186); a snapshot's
+// files, and a snapshot pull staged in its machine's bundle (ADR-0260).
 @Suite(.timeLimit(.minutes(1))) final class FileMachineImageFilesTests {
     static let mebibyte: UInt64 = 1 << 20
     let root: URL
@@ -135,5 +136,72 @@ import Testing
         try await files.write(data, as: chunk(data), in: pull)
         let other = [MachineImageFile(path: "disk.img", size: 4 << 30)]
         #expect(try await files.beginPull(digest, files: other).written.isEmpty)
+    }
+
+    // A snapshot whose folder holds a disk, a variable store, memory and a screen, but no firmware of its own.
+    func snapshot(of machine: MachineConfiguration) throws -> SnapshotFiles {
+        let bundle = store.bundle(for: machine.id)
+        let folder = bundle.snapshot(UUID())
+        try FileManager.default.createDirectory(at: folder.url, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: bundle.rootDisk, to: folder.rootDisk)
+        try Data([4, 5, 6]).write(to: folder.variableStore)
+        try Data("memory".utf8).write(to: folder.savedState.memory)
+        try Data("png".utf8).write(to: folder.screen)
+        try Data("{}".utf8).write(to: folder.manifest)
+        try Data("bundle firmware".utf8).write(to: bundle.firmwareCode)
+        return folder
+    }
+
+    @Test func aSnapshotPushReadsItsFilesAndTheBundlesFirmwareNeverItsMemory() async throws {
+        let machine = try await template()
+        let folder = try snapshot(of: machine)
+        let id = try #require(UUID(uuidString: folder.url.lastPathComponent))
+        let opened = try await files.openSnapshot(id, of: machine.id, job: JobID())
+
+        #expect(opened.files.map(\.path) == ["disk.img", "nvram.bin", "firmware.fd"])
+        #expect(try await opened.read("nvram.bin", at: 0, length: 3) == Data([4, 5, 6]))
+        #expect(try await opened.read("firmware.fd", at: 0, length: 15) == Data("bundle firmware".utf8))
+    }
+
+    @Test func aSnapshotPullStagesClonesOfTheMachinesFilesAndPunchesWhatTheImageLacks() async throws {
+        let machine = try await template()
+        let bundle = store.bundle(for: machine.id)
+        try Self.write(Data(repeating: 0x55, count: Int(Self.mebibyte)), to: bundle.rootDisk, at: 2 << 30)
+        let digest = OCIDigest.of(Data("manifest".utf8))
+        let image = [MachineImageFile(path: "disk.img", size: 4 << 30), MachineImageFile(path: "clock", size: 8)]
+        let snapshot = UUID()
+        let pull = try await files.beginSnapshotPull(digest, files: image, as: snapshot, into: machine.id)
+
+        let kept = Data(repeating: 0x11, count: 4096) + Data(count: Int(Self.mebibyte) - 4096)
+        #expect(try await files.holds(chunk(kept), in: pull), "the machine's first unit, cloned")
+        try await files.punch("disk.img", at: 2 << 30, length: Self.mebibyte, in: pull)
+        #expect(try await !files.holds(chunk(Data(repeating: 0x55, count: Int(Self.mebibyte)), at: 2 << 30), in: pull))
+        #expect(try await files.holds(chunk(Data(count: Int(Self.mebibyte)), at: 2 << 30), in: pull))
+        let time = Data("12345678".utf8)
+        try await files.write(time, as: chunk(time, path: "clock"), in: pull)
+
+        // A second pull of the same manifest finds what the first left.
+        let again = try await files.beginSnapshotPull(digest, files: image, as: snapshot, into: machine.id)
+        #expect(try await files.holds(chunk(time, path: "clock"), in: again))
+        try await files.finishSnapshotPull(again)
+
+        let staged = bundle.stagedSnapshot(snapshot)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: staged.url.path).sorted() == ["clock", "disk.img"])
+        #expect(try FileManager.default.attributesOfItem(atPath: staged.rootDisk.path)[.size] as? UInt64 == 4 << 30)
+        let disk = try FileHandle(forReadingFrom: bundle.rootDisk)
+        defer { try? disk.close() }
+        try disk.seek(toOffset: 2 << 30)
+        #expect(try disk.read(upToCount: 4) == Data(repeating: 0x55, count: 4), "the machine's own disk stays")
+    }
+
+    @Test func anotherSnapshotPullOfTheMachineSendsTheEarlierToTheTrash() async throws {
+        let machine = try await template()
+        let image = [MachineImageFile(path: "disk.img", size: 8 << 30)]
+        _ = try await files.beginSnapshotPull(
+            OCIDigest.of(Data("first".utf8)), files: image, as: UUID(), into: machine.id)
+        let second = UUID()
+        _ = try await files.beginSnapshotPull(OCIDigest.of(Data("second".utf8)), files: image, as: second, into: machine.id)
+        let snapshots = store.bundle(for: machine.id).snapshots
+        #expect(try FileManager.default.contentsOfDirectory(atPath: snapshots.path) == [".\(second.uuidString).creating"])
     }
 }

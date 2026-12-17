@@ -260,6 +260,12 @@ public actor JobQueue {
         case .pullTemplate(let request):
             guard let images else { throw ServiceError.invalidInput("This osmatesd pulls no templates.") }
             return .pulled(try await images.pull(request, progress: progress))
+        case .pushSnapshot(let request):
+            guard let images else { throw ServiceError.invalidInput("This osmatesd pushes no snapshots.") }
+            return .pushed(try await images.pushSnapshot(request, job: id, progress: progress))
+        case .pullSnapshot(let request):
+            guard let images else { throw ServiceError.invalidInput("This osmatesd pulls no snapshots.") }
+            return .pulledSnapshot(try await images.pullSnapshot(request, progress: progress))
         case .updateMacOS(let machine, let label, let install):
             guard let macOSUpdates else { throw ServiceError.invalidInput("This osmatesd does not update macOS.") }
             return .macOSUpdate(

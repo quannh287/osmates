@@ -411,6 +411,7 @@ public enum ToolOutputs {
                 case .imageCacheMoved: try plain(ImageCacheMoveResult.self)
                 case .pushed: try plain(ImagePushResult.self)
                 case .pulled: try plain(ImagePullResult.self)
+                case .pulledSnapshot: try plain(SnapshotPullResult.self)
                 }
             var object = try definition(of: result).adding("job", .string, required: alwaysAJob)
             object.title = kind.rawValue

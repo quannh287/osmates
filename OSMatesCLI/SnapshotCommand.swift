@@ -9,7 +9,7 @@ struct SnapshotCommand: AsyncParsableCommand {
         commandName: "snapshot",
         abstract: "Take, list, revert to, edit and delete snapshots of library machines.",
         subcommands: [
-            Create.self, List.self, Revert.self, Delete.self, Edit.self, Automatic.self,
+            Create.self, List.self, Revert.self, Delete.self, Edit.self, Automatic.self, Push.self, Pull.self,
         ]
     )
 
@@ -244,4 +244,109 @@ enum Snapshots {
             hold can last past Windows' 40 seconds, after which it reports read errors. Shutting it down and running \
             `osmates vm compact` first avoids that.
             """)
+
+    // The same machine on another Mac, through an OCI registry (ADR-0260).
+    struct Push: AsyncParsableCommand, JSONCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "Push a Windows or Linux machine's snapshot to an OCI registry.",
+            discussion: """
+                The snapshot goes as `template push` sends a template, with the machine's identifier, which Windows \
+                reads as its system UUID, its MAC address and the snapshot's name and date; never its memory. \
+                `snapshot pull` on another Mac makes it a snapshot of the same machine, or the machine itself. The \
+                guest's accounts, keys and files go with it: use a private repository. Shut the machine down on \
+                one Mac before you start it on the other, since on one network both copies share a MAC address and \
+                a host name. A macOS machine's snapshots stay on its Mac. The login is Docker's, as for \
+                `template push`. Pushing needs OSMates Pro.
+                """)
+
+        @Argument(help: MachineArgument.help)
+        var machine: String
+
+        @Argument(help: "The snapshot's name or identifier.")
+        var snapshot: String
+
+        @Argument(help: "Where it goes: registry/repository:tag, as ghcr.io/acme/office-pc:1; latest without a tag.")
+        var reference: String
+
+        @Option(help: "The registry's user name; the password or token comes from standard input.")
+        var username: String?
+
+        @OptionGroup var output: OutputOptions<ImagePushResult>
+
+        func validate() throws {
+            guard try RegistryLogin.reference(reference).digest == nil else {
+                throw ValidationError("A push gives a tag, not a digest.")
+            }
+        }
+
+        func run() async throws {
+            let reference = try RegistryLogin.reference(reference)
+            let credential = try await RegistryLogin.credential(for: reference, username: username)
+            let service = makeService()
+            let interrupt = JobInterrupt(service)
+            defer { interrupt.end() }
+            let request = SnapshotPushRequest(
+                machine: machine, snapshot: snapshot, reference: reference, credential: credential)
+            let job = try await service.startJob(.pushSnapshot(request))
+            let status = try await follow(job, in: service, quiet: output.json, interrupt: interrupt)
+            guard case .pushed(let result) = try result(of: status) else { return }
+            if output.json {
+                try output.printJSON(result)
+                return
+            }
+            print(result.line)
+        }
+    }
+
+    struct Pull: AsyncParsableCommand, JSONCommand {
+        static let configuration = CommandConfiguration(
+            abstract: "Pull a pushed snapshot as a snapshot of the same machine, or as that machine.",
+            discussion: """
+                When the library has the machine the image was pushed from, the image becomes one of its snapshots, \
+                named and dated as it was pushed; the machine may run meanwhile, and nothing of it changes until \
+                you revert to the snapshot, which saves the machine first. Only the ranges its disks lack come: the \
+                rest is compared on this Mac first, at the disk's speed. When the library has no such machine, the \
+                image becomes it, shut down, with its identifier and MAC address. Shut the machine down on the other \
+                Mac before you start it here. A pull that stopped goes on when run again. Pulling works in every \
+                edition.
+                """)
+
+        @Argument(help: "The image: registry/repository:tag or registry/repository@sha256:<digest>.")
+        var reference: String
+
+        @Argument(help: "The machine's name when the pull makes it. Default: the name it was pushed with.")
+        var name: String?
+
+        @Option(help: "The registry's user name; the password or token comes from standard input.")
+        var username: String?
+
+        @OptionGroup var output: OutputOptions<SnapshotPullResult>
+
+        func validate() throws {
+            _ = try RegistryLogin.reference(reference)
+            if let name {
+                try MachineNameArguments.check(name: name, hostName: nil)
+            }
+        }
+
+        func run() async throws {
+            let reference = try RegistryLogin.reference(reference)
+            let credential = try await RegistryLogin.credential(for: reference, username: username)
+            let service = makeService()
+            let interrupt = JobInterrupt(service)
+            defer { interrupt.end() }
+            let request = ImagePullRequest(reference: reference, name: name, credential: credential)
+            let job = try await service.startJob(.pullSnapshot(request))
+            let status = try await follow(job, in: service, quiet: output.json, interrupt: interrupt)
+            guard case .pulledSnapshot(let result) = try result(of: status) else { return }
+            if output.json {
+                try output.printJSON(result)
+                return
+            }
+            print(result.line)
+            if let snapshot = result.snapshot {
+                print("Go on with it: `osmates snapshot revert \(result.machine.hostName) \(snapshot.id.uuidString)`.")
+            }
+        }
+    }
 }

@@ -1992,6 +1992,7 @@ extension VirtualMachineToolbox {
         case .beforeMacOSUpdate(let mark): mark.reason
         case .beforeFirmwareUpdate(let from, let to):
             "before its firmware went from \(from.map { "EDK2 \($0)" } ?? "an unrecorded build") to EDK2 \(to)"
+        case .pulled(let reference, _): "pulled from \(reference)"
         }
     }
 }

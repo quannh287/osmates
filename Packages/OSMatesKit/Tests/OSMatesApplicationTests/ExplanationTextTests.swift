@@ -76,7 +76,7 @@ import Testing
             "credentialNotGranted", "credentialNeedsAllowlist", "credentialHostNotAllowed", "openAccessWithCredentials",
             "credentialsStillGranted", "machineIsTemplate", "notATemplate", "noAgentTemplate",
             "secureBootNeedsSignedLoader", "identifierNotKept", "accountFileRefused", "nothingToStartFrom",
-            "machineExists", "invalidMachineName", "ambiguousMachine",
+            "machineExists", "invalidMachineName", "ambiguousMachine", "snapshotNotPushed",
         ]
         for error in ServiceErrorSamples.all {
             let expected: ProblemKind =
@@ -205,7 +205,7 @@ import Testing
                     case .tooManyRequests, .unreachable: .temporary
                     case .registryFailed(_, let status, _): status >= 500 ? .temporary : .failed
                     case .unauthorized, .denied, .notFound, .insecure, .notAMachineImage, .tooLarge, .unsigned,
-                        .badSignature:
+                        .badSignature, .notASnapshotImage, .identifierInUse:
                         .wrongInput
                     case .blobMissing, .digestMismatch: .failed
                     }

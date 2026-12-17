@@ -103,6 +103,12 @@ import Testing
                     template: MachineDetails(HostileGuest.configuration(name: "base")),
                     reference: "ghcr.io/acme/base:latest", digest: "sha256:" + String(repeating: "a", count: 64),
                     chunks: 120, downloadedChunks: 120, downloadedBytes: 3840 << 20, elapsed: .milliseconds(61_400)))
+        case .pulledSnapshot:
+            .pulledSnapshot(
+                SnapshotPullResult(
+                    machine: MachineDetails(HostileGuest.configuration(name: "office-pc")), snapshot: snapshot,
+                    reference: "ghcr.io/acme/office-pc:1", digest: "sha256:" + String(repeating: "a", count: 64),
+                    chunks: 120, downloadedChunks: 4, downloadedBytes: 128 << 20, elapsed: .milliseconds(30_200)))
         }
     }
 

@@ -181,10 +181,12 @@ public enum SnapshotOrigin: Codable, Hashable, Sendable {
     // Before the person's firmware update of a Windows machine, from the recorded build when firmware.fd is it
     // (ADR-0172).
     case beforeFirmwareUpdate(from: String?, to: String)
+    // Pulled from a registry, a snapshot pushed from this machine on another Mac (ADR-0260).
+    case pulled(reference: String, digest: String)
 
     public enum Kind: String, Codable, Hashable, Sendable, CaseIterable {
         case manual, agentSession, agent, beforeRevert, schedule, beforeUpdate, beforeDrivers, guest, beforeGuestRevert
-        case codeSession, beforeMacOSUpdate, beforeFirmwareUpdate
+        case codeSession, beforeMacOSUpdate, beforeFirmwareUpdate, pulled
     }
 
     public var kind: Kind {
@@ -201,6 +203,7 @@ public enum SnapshotOrigin: Codable, Hashable, Sendable {
         case .codeSession: .codeSession
         case .beforeMacOSUpdate: .beforeMacOSUpdate
         case .beforeFirmwareUpdate: .beforeFirmwareUpdate
+        case .pulled: .pulled
         }
     }
 
@@ -234,6 +237,7 @@ public enum SnapshotOrigin: Codable, Hashable, Sendable {
             case .codeSession(let agent, let date): SnapshotRecord.codeSessionName(for: agent, at: date)
             case .beforeMacOSUpdate(let mark): mark.snapshotName
             case .beforeFirmwareUpdate(_, let to): "Before firmware \(to)"
+            case .pulled(let reference, _): "Pulled from \(reference)"
             }
         return name.map { String($0.prefix(SnapshotRecord.maximumNameLength)) }
     }
@@ -446,6 +450,7 @@ extension SnapshotOrigin {
         case .beforeMacOSUpdate: self = .beforeMacOSUpdate(try coded.value("update"))
         case .beforeFirmwareUpdate:
             self = .beforeFirmwareUpdate(from: try coded.optional("from"), to: try coded.value("to"))
+        case .pulled: self = .pulled(reference: try coded.value("reference"), digest: try coded.value("digest"))
         }
     }
 
@@ -490,6 +495,10 @@ extension SnapshotOrigin {
             var values = CaseEncoder.values(encodedCase, to: encoder)
             try values.encodeIfPresent(from, "from")
             try values.encode(to, "to")
+        case .pulled(let reference, let digest):
+            var values = CaseEncoder.values(encodedCase, to: encoder)
+            try values.encode(reference, "reference")
+            try values.encode(digest, "digest")
         }
     }
 }

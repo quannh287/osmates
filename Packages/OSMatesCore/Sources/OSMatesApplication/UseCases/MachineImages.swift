@@ -4,7 +4,7 @@ import OSMatesDomain
 // Templates through OCI registries: a push sends a template's files as chunks the registry lacks, then its manifest; a
 // pull checks the manifest and config whole, writes each chunk once its digest matches, and the template joins the
 // library only once every chunk is in. A pull that stops keeps what it wrote for the next pull of the same manifest
-// (ADR-0186).
+// (ADR-0186). Snapshots go the same way (ADR-0260, MachineImages+Snapshots.swift).
 public struct MachineImages: Sendable {
     let supervisor: VirtualMachineSupervisor
     let files: any MachineImageFiles

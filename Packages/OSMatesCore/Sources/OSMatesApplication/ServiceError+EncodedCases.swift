@@ -48,7 +48,7 @@ extension ServiceError: EncodedCases {
         case credentialTrustUnavailable
         case machineIsTemplate, templateRefused, notATemplate, noAgentTemplate, macOSUpdate, firmwareUpdate
         case identifierNotKept, machineIdentifierInUse
-        case imageTransfer
+        case imageTransfer, snapshotNotPushed
         case accountUnavailable, accountSignInFailed, accountUnreachable, accountKeychainUnavailable, accountMacLimit
         case accountMacHeldOffline, accountSignInRequired, accountFileRefused
     }
@@ -230,6 +230,7 @@ extension ServiceError: EncodedCases {
         case .identifierNotKept: .identifierNotKept
         case .machineIdentifierInUse: .machineIdentifierInUse
         case .imageTransfer: .imageTransfer
+        case .snapshotNotPushed: .snapshotNotPushed
         case .accountUnavailable: .accountUnavailable
         case .accountSignInFailed: .accountSignInFailed
         case .accountUnreachable: .accountUnreachable

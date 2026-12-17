@@ -70,6 +70,9 @@ public enum JobRequest: Codable, Hashable, Sendable {
     // A template to an OCI registry, and an image from one as a new template (ADR-0186).
     case pushTemplate(ImagePushRequest)
     case pullTemplate(ImagePullRequest)
+    // A machine's snapshot to an OCI registry, and one back as a snapshot of the same machine or as it (ADR-0260).
+    case pushSnapshot(SnapshotPushRequest)
+    case pullSnapshot(ImagePullRequest)
 
     public var kind: JobKind {
         switch self {
@@ -96,6 +99,8 @@ public enum JobRequest: Codable, Hashable, Sendable {
         case .moveImageCache: .moveImageCache
         case .pushTemplate: .pushTemplate
         case .pullTemplate: .pullTemplate
+        case .pushSnapshot: .pushSnapshot
+        case .pullSnapshot: .pullSnapshot
         }
     }
 
@@ -150,6 +155,9 @@ public enum JobRequest: Codable, Hashable, Sendable {
         case .pushTemplate(let request): "Push \(request.template) to \(request.reference.tagged)"
         case .pullTemplate(let request):
             "Pull \(request.reference)" + (request.name.map { " as \($0)" } ?? "")
+        case .pushSnapshot(let request):
+            "Push \(request.machine)'s snapshot \(request.snapshot) to \(request.reference.tagged)"
+        case .pullSnapshot(let request): "Pull the snapshot \(request.reference)"
         }
     }
 
@@ -174,6 +182,9 @@ public enum JobRequest: Codable, Hashable, Sendable {
         case .moveImageCache: ""
         case .pushTemplate(let request): request.template
         case .pullTemplate(let request): request.name ?? request.reference.suggestedName ?? ""
+        case .pushSnapshot(let request): request.machine
+        // Which machine only the image says.
+        case .pullSnapshot(let request): request.name ?? ""
         }
     }
 }
@@ -208,6 +219,8 @@ public enum JobKind: String, Codable, Hashable, Sendable, CaseIterable {
     case moveImageCache = "move-image-cache"
     case pushTemplate = "template-push"
     case pullTemplate = "template-pull"
+    case pushSnapshot = "snapshot-push"
+    case pullSnapshot = "snapshot-pull"
 }
 
 public enum MachineReadiness: String, Codable, Hashable, Sendable, CaseIterable {
@@ -268,6 +281,7 @@ public enum JobResult: Codable, Hashable, Sendable {
     case imageCacheMoved(ImageCacheMoveResult)
     case pushed(ImagePushResult)
     case pulled(ImagePullResult)
+    case pulledSnapshot(SnapshotPullResult)
 
     // Each value under a label, never Swift's positional `_0` (ADR-0169).
     enum MachineCodingKeys: String, CodingKey { case _0 = "configuration" }
@@ -293,6 +307,7 @@ public enum JobResult: Codable, Hashable, Sendable {
     enum ImageCacheMovedCodingKeys: String, CodingKey { case _0 = "result" }
     enum PushedCodingKeys: String, CodingKey { case _0 = "result" }
     enum PulledCodingKeys: String, CodingKey { case _0 = "result" }
+    enum PulledSnapshotCodingKeys: String, CodingKey { case _0 = "result" }
 }
 
 // A revert, with the snapshot taken of the machine before it, or why there is none or why it holds the disks only
@@ -632,7 +647,7 @@ extension JobResult: EncodedCases {
     public enum EncodedCase: String, CaseIterable, Hashable, Sendable {
         case machine, deleted, started, suspended, snapshot, reverted, process, run, transfer, clipboard, compaction
         case diskGrowth, workspace, workspaceDiff, exported, moved, macOSUpdate, firmwareUpdate, imageCacheMoved
-        case pushed, pulled
+        case pushed, pulled, pulledSnapshot
     }
 
     public var encodedCase: EncodedCase {
@@ -658,6 +673,7 @@ extension JobResult: EncodedCases {
         case .imageCacheMoved: .imageCacheMoved
         case .pushed: .pushed
         case .pulled: .pulled
+        case .pulledSnapshot: .pulledSnapshot
         }
     }
 }

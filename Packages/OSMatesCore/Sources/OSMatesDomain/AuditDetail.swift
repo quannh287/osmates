@@ -465,13 +465,21 @@ public enum AuditDetail {
         case .pullTemplate(let request):
             image(request.reference, credential: request.credential)
                 .merging(request.name.map { ["name": AuditValue($0)] } ?? [:]) { _, new in new }
+        case .pushSnapshot(let request):
+            image(request.reference.tagged, credential: request.credential)
+                .merging(["snapshot": AuditValue(request.snapshot)]) { _, new in new }
+        case .pullSnapshot(let request):
+            image(request.reference, credential: request.credential)
+                .merging(request.name.map { ["name": AuditValue($0)] } ?? [:]) { _, new in new }
         }
     }
 
     // A request that carries a secret keeps its error's case, not its text, which can quote what it carries.
     public static func keepsErrorText(of kind: JobKind) -> Bool {
         switch kind {
-        case .execute, .run, .createMachine, .resumeCreation, .clipboard, .pushTemplate, .pullTemplate: false
+        case .execute, .run, .createMachine, .resumeCreation, .clipboard, .pushTemplate, .pullTemplate, .pushSnapshot,
+            .pullSnapshot:
+            false
         case .cloneMachine, .deleteMachine, .startMachine, .suspend, .snapshot, .revert, .transfer, .compactDisk,
             .growDisk, .workspacePush, .workspaceDiff, .exportDisk, .moveMachine, .updateMacOS, .updateFirmware,
             .moveImageCache:
@@ -542,6 +550,12 @@ public enum AuditDetail {
                 "reference": AuditValue(pull.reference), "digest": AuditValue(pull.digest),
                 "downloaded": AuditValue(pull.downloadedBytes),
             ]
+        case .pulledSnapshot(let pull):
+            [
+                "machineID": AuditValue(pull.machine.id.description), "machineName": AuditValue(pull.machine.name),
+                "reference": AuditValue(pull.reference), "digest": AuditValue(pull.digest),
+                "downloaded": AuditValue(pull.downloadedBytes),
+            ].merging(pull.snapshot.map { ["snapshot": AuditValue($0.id.uuidString)] } ?? [:]) { _, new in new }
         }
     }
 

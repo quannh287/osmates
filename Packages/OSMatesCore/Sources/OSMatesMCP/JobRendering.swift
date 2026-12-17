@@ -246,6 +246,9 @@ extension VirtualMachineToolbox {
         case .pulled(let pull):
             return MCPToolResult(
                 content: [.text(pull.line)], structuredContent: (try? JSONValue(encoding: pull)) ?? [:])
+        case .pulledSnapshot(let pull):
+            return MCPToolResult(
+                content: [.text(pull.line)], structuredContent: (try? JSONValue(encoding: pull)) ?? [:])
         }
     }
 

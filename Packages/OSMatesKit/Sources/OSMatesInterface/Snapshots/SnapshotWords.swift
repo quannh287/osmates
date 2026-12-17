@@ -51,6 +51,7 @@ public enum SnapshotWords {
         case .codeSession: String(localized: "Coding Session", bundle: .module)
         case .beforeMacOSUpdate: String(localized: "macOS Update", bundle: .module)
         case .beforeFirmwareUpdate: String(localized: "Firmware Update", bundle: .module)
+        case .pulled: String(localized: "Pulled", bundle: .module)
         }
     }
 
@@ -94,6 +95,9 @@ public enum SnapshotWords {
             return macOSUpdateDetail(mark)
         case .beforeFirmwareUpdate(_, let to):
             return String(localized: "Saved before OSMates updated the firmware to EDK2 \(to)", bundle: .module)
+        case .pulled(let reference, let digest):
+            let short = String(digest.split(separator: ":").last?.prefix(12) ?? "")
+            return String(localized: "Pulled from \(reference) (\(short))", bundle: .module)
         }
     }
 

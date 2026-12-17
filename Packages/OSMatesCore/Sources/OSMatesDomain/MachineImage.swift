@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 // The OCI artifact a template travels through a registry as: an image manifest whose `artifactType` and config name an
@@ -20,7 +21,7 @@ public enum MachineImageFormat {
     public static let largestManifest = 4 << 20
     public static let largestConfig = 1 << 20
     public static let mostFiles = 64
-    static let rootDisk = "disk.img"
+    public static let rootDisk = "disk.img"
     static let tpmFolder = "tpm/"
 
     // The bundle's files a template carries, as a clone takes them, and the largest each may be: never the machine
@@ -98,18 +99,24 @@ public struct MachineImageChunk: Codable, Hashable, Sendable {
     }
 }
 
-// The config blob: the template's settings as an image carries them, and every file with its size.
+// The config blob: the template's settings as an image carries them, and every file with its size. A snapshot's image
+// also carries the machine's identity and the snapshot's record, which an older OSMates ignores (ADR-0260).
 public struct MachineImageConfig: Codable, Hashable, Sendable {
     public var machine: MachineConfiguration
     public var files: [MachineImageFile]
     public var chunkSize: UInt64
+    public var identity: ImageIdentity?
+    public var snapshot: PushedSnapshot?
 
     public init(
-        machine: MachineConfiguration, files: [MachineImageFile], chunkSize: UInt64 = MachineImageFormat.chunkSize
+        machine: MachineConfiguration, files: [MachineImageFile], chunkSize: UInt64 = MachineImageFormat.chunkSize,
+        identity: ImageIdentity? = nil, snapshot: PushedSnapshot? = nil
     ) {
         self.machine = machine
         self.files = files
         self.chunkSize = chunkSize
+        self.identity = identity
+        self.snapshot = snapshot
     }
 
     public func encoded() throws -> Data {
@@ -226,6 +233,9 @@ public struct MachineImageLayout: Hashable, Sendable {
         for path in needed where sizes[path] == nil {
             throw refused("it has no \(path), which a \(machine.operatingSystem.rawValue) machine starts from")
         }
+        if config.identity != nil, machine.operatingSystem == .macOS {
+            throw refused("it carries a macOS machine's identity, which stays on its Mac")
+        }
     }
 
     private static func chunks(
@@ -251,6 +261,61 @@ public struct MachineImageLayout: Hashable, Sendable {
             let (left, right) = (order[lhs.path]?.0 ?? 0, order[rhs.path]?.0 ?? 0)
             return left == right ? lhs.offset < rhs.offset : left < right
         }
+    }
+}
+
+// The machine a snapshot's image is of: the identifier Windows reads as its system UUID, and its MAC address.
+public struct ImageIdentity: Codable, Hashable, Sendable {
+    public var id: VirtualMachineID
+    public var macAddress: MACAddress?
+
+    public init(id: VirtualMachineID, macAddress: MACAddress?) {
+        self.id = id
+        self.macAddress = macAddress
+    }
+}
+
+// What a snapshot's image keeps of its record: never its origin, whether it is kept, or anything of its memory.
+public struct PushedSnapshot: Codable, Hashable, Sendable {
+    public var name: String
+    public var createdAt: Date
+    public var hardware: MachineHardware
+    public var isCrashConsistent: Bool
+    public var partitionGrowth: PartitionGrowth?
+    public var windowsDrivers: WindowsDriverRecord?
+    public var firmware: FirmwareRecord?
+
+    public init(_ record: SnapshotRecord) {
+        name = record.name
+        createdAt = record.createdAt
+        hardware = record.hardware
+        isCrashConsistent = record.isCrashConsistent
+        partitionGrowth = record.partitionGrowth
+        windowsDrivers = record.windowsDrivers
+        firmware = record.firmware
+    }
+
+    // The pulled snapshot of the image `digest`, whose identifier the same manifest always gives, so that a pull that
+    // stopped finds its staged folder again and a second pull of it finds the snapshot.
+    public func pulled(into machine: VirtualMachineID, reference: String, digest: OCIDigest) -> SnapshotRecord {
+        var record = SnapshotRecord(
+            id: Self.pulledID(of: machine, digest: digest), name: name, createdAt: createdAt, includesMemory: false,
+            isCrashConsistent: isCrashConsistent, origin: .pulled(reference: reference, digest: digest.description),
+            hardware: hardware, partitionGrowth: partitionGrowth, windowsDrivers: windowsDrivers)
+        record.firmware = firmware
+        return record
+    }
+
+    static func pulledID(of machine: VirtualMachineID, digest: OCIDigest) -> UUID {
+        var bytes = Array(SHA256.hash(data: Data((machine.description + digest.description).utf8)).prefix(16))
+        // RFC 9562's version 8, a name of our own, and its variant.
+        bytes[6] = bytes[6] & 0x0f | 0x80
+        bytes[8] = bytes[8] & 0x3f | 0x80
+        return UUID(
+            uuid: (
+                bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7], bytes[8], bytes[9],
+                bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
+            ))
     }
 }
 
@@ -304,6 +369,36 @@ extension MachineConfiguration {
         image.generation = nil
         image.pulledFrom = nil
         return image
+    }
+
+    // A snapshot's image as a machine pushed it: the snapshot's hardware, disk size, growth, drivers and firmware, as a
+    // revert to it takes them (ADR-0260).
+    public func forImage(of snapshot: SnapshotRecord, firmwareInSnapshot: Bool) -> MachineConfiguration {
+        var image = forImage()
+        image.hardware = snapshot.hardware
+        image.partitionGrowth = snapshot.partitionGrowth
+        image.windowsDrivers = snapshot.windowsDrivers
+        image.windowsDriversUndone = nil
+        if firmwareInSnapshot {
+            image.firmware = snapshot.firmware
+        }
+        return image
+    }
+
+    // A snapshot's image as a machine of a library that had none with its identifier: the identifier and MAC address
+    // the image carries, shut down, the microphone off (ADR-0260).
+    public func pulledMachine(named names: MachineNames, identity: ImageIdentity, at date: Date) -> MachineConfiguration
+    {
+        var machine = forImage()
+        machine.id = identity.id
+        machine.name = names.name
+        machine.hostName = names.hostName
+        machine.guestHostName = nil
+        machine.network = network.map { .nat(macAddress: identity.macAddress ?? $0.macAddress) }
+        machine.sound = sound.map { SoundSettings(muted: $0.muted, microphone: false) }
+        machine.createdAt = Self.wholeSeconds(date)
+        machine.templateSince = nil
+        return machine
     }
 
     // A pulled image as a template of this library: a new identifier and MAC address, the microphone off, and the
@@ -378,6 +473,21 @@ public struct ImagePushRequest: Codable, Hashable, Sendable {
     }
 }
 
+// A machine's snapshot to push, by the machine's name and the snapshot's name or identifier (ADR-0260).
+public struct SnapshotPushRequest: Codable, Hashable, Sendable {
+    public var machine: String
+    public var snapshot: String
+    public var reference: RegistryReference
+    public var credential: RegistryCredential?
+
+    public init(machine: String, snapshot: String, reference: RegistryReference, credential: RegistryCredential? = nil) {
+        self.machine = machine
+        self.snapshot = snapshot
+        self.reference = reference
+        self.credential = credential
+    }
+}
+
 public struct ImagePullRequest: Codable, Hashable, Sendable {
     public var reference: RegistryReference
     // Nil takes the repository's last part.
@@ -392,7 +502,9 @@ public struct ImagePullRequest: Codable, Hashable, Sendable {
 }
 
 public struct ImagePushResult: Codable, Hashable, Sendable {
+    // The template's name, or the machine's whose snapshot went.
     public var template: String
+    public var snapshot: String?
     // The name pushed, with its tag.
     public var reference: String
     // The manifest's, by which `template pull` takes this push and no later one.
@@ -407,9 +519,10 @@ public struct ImagePushResult: Codable, Hashable, Sendable {
 
     public init(
         template: String, reference: String, digest: String, chunks: Int, uploadedChunks: Int, uploadedBytes: UInt64,
-        size: UInt64, elapsed: Milliseconds
+        size: UInt64, elapsed: Milliseconds, snapshot: String? = nil
     ) {
         self.template = template
+        self.snapshot = snapshot
         self.reference = reference
         self.digest = digest
         self.chunks = chunks
@@ -420,7 +533,8 @@ public struct ImagePushResult: Codable, Hashable, Sendable {
     }
 
     public var line: String {
-        "Pushed \(template) to \(reference) (\(digest)): \(uploadedChunks) of \(chunks) chunks uploaded, "
+        let pushed = snapshot.map { "\(template)'s snapshot \($0)" } ?? template
+        return "Pushed \(pushed) to \(reference) (\(digest)): \(uploadedChunks) of \(chunks) chunks uploaded, "
             + "\(size.formatted(.byteCount(style: .file))) in all."
     }
 
@@ -462,6 +576,44 @@ public struct ImagePullResult: Codable, Hashable, Sendable {
     }
 }
 
+// A snapshot's pull: a snapshot of the library's machine with the image's identifier, or that machine when the library
+// had none (ADR-0260).
+public struct SnapshotPullResult: Codable, Hashable, Sendable {
+    public var machine: MachineDetails
+    // Nil when the pull made the machine.
+    public var snapshot: SnapshotRecord?
+    public var reference: String
+    public var digest: String
+    public var chunks: Int
+    public var downloadedChunks: Int
+    public var downloadedBytes: UInt64
+    public var elapsed: Milliseconds
+
+    public init(
+        machine: MachineDetails, snapshot: SnapshotRecord?, reference: String, digest: String, chunks: Int,
+        downloadedChunks: Int, downloadedBytes: UInt64, elapsed: Milliseconds
+    ) {
+        self.machine = machine
+        self.snapshot = snapshot
+        self.reference = reference
+        self.digest = digest
+        self.chunks = chunks
+        self.downloadedChunks = downloadedChunks
+        self.downloadedBytes = downloadedBytes
+        self.elapsed = elapsed
+    }
+
+    public static func comparing(_ done: UInt64, of total: UInt64) -> HostText {
+        let (done, total) = (done.formatted(.byteCount(style: .file)), total.formatted(.byteCount(style: .file)))
+        return "Compared \(host: done) of \(host: total) with the machine's disks"
+    }
+
+    public var line: String {
+        let made = snapshot.map { "as a snapshot of \(machine.name), \($0.name)" } ?? "as the machine \(machine.name)"
+        return "Pulled \(reference) (\(digest)) \(made): \(downloadedChunks) of \(chunks) chunks downloaded."
+    }
+}
+
 // Why a push or a pull did not go through: the registry's answers, then the image's (ADR-0186).
 public enum ImageTransferProblem: Error, Codable, Hashable, Sendable, CustomStringConvertible {
     // The registry refused the credential, or asked for one and none was found.
@@ -484,6 +636,10 @@ public enum ImageTransferProblem: Error, Codable, Hashable, Sendable, CustomStri
     case unsigned(reference: String)
     // Signatures are attached, and none is of this image by a key the organization names.
     case badSignature(reference: String, reason: String)
+    // A template's image, which carries no machine's identity (ADR-0260).
+    case notASnapshotImage(reference: String)
+    // A template, a creation or a machine being deleted or on a volume not mounted has the image's identifier.
+    case identifierInUse(reference: String, machine: String)
 
     public var explanation: Explanation {
         switch self {
@@ -552,6 +708,15 @@ public enum ImageTransferProblem: Error, Codable, Hashable, Sendable, CustomStri
                 problem: "\(reference)'s signature doesn't hold: \(reason). Your organization allows only images "
                     + "signed with its keys (managed key ImageSigningKeys).",
                 suggestion: "Ask whoever publishes it to sign it with your organization's key.", kind: .wrongInput)
+        case .notASnapshotImage(let reference):
+            Explanation(
+                problem: "\(reference) is a template's image, not a snapshot's.",
+                suggestion: "Pull it as a template instead, from New Machine.", kind: .wrongInput)
+        case .identifierInUse(let reference, let machine):
+            Explanation(
+                problem: "\(reference) is a snapshot of the machine whose identifier \(machine) has.",
+                suggestion: "Wait until \(machine) is made, deleted or its volume is back, or delete it, then pull "
+                    + "again.", kind: .wrongInput)
         }
     }
 

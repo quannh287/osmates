@@ -166,6 +166,7 @@ ERROR_CODES: frozenset[str] = frozenset(
         "shortcutsNotOnThisGuest",
         "snapshotFailed",
         "snapshotNameInUse",
+        "snapshotNotPushed",
         "soundNotOnThisMachine",
         "sshHostKeyChanged",
         "sshHostKeysUnreadable",

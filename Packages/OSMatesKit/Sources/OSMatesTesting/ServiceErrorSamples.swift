@@ -393,7 +393,10 @@ public enum ServiceErrorSamples {
                     .badSignature(
                         reference: "ghcr.io/acme/templates@sha256:" + digest,
                         reason: "no signature is by a key your organization names")),
+                .imageTransfer(.notASnapshotImage(reference: "ghcr.io/acme/ubuntu:24.04")),
+                .imageTransfer(.identifierInUse(reference: "ghcr.io/acme/office-pc:1", machine: machine)),
             ]
+        case .snapshotNotPushed: [.snapshotNotPushed(machine: machine, system: .macOS)]
         case .noDiscDrive:
             [
                 .noDiscDrive(machine: machine, drive: 2, required: false),

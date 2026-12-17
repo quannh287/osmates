@@ -368,6 +368,11 @@ public struct AgentOperation: Hashable, Sendable {
             throw AgentOperationError.personOnly("Pushing a template to a registry")
         case .pullTemplate:
             throw AgentOperationError.personOnly("Pulling a template from a registry")
+        // A snapshot leaves with the guest's accounts and keys, and a pull puts a machine back (ADR-0260).
+        case .pushSnapshot:
+            throw AgentOperationError.personOnly("Pushing a snapshot to a registry")
+        case .pullSnapshot:
+            throw AgentOperationError.personOnly("Pulling a snapshot from a registry")
         case .growDisk(let name, _):
             return [.growDisk(try machine(name))]
         case .workspacePush(let name, let request, _):

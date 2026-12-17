@@ -317,6 +317,8 @@ public enum ServiceError: Error, Codable, Hashable, Sendable {
     case machineIdentifierInUse(machine: String, running: String)
     // A push of a template to an OCI registry, or a pull of one, that the registry or the image refused (ADR-0186).
     case imageTransfer(ImageTransferProblem)
+    // A macOS machine's snapshot, whose iCloud identity stays on its Mac (ADR-0260).
+    case snapshotNotPushed(machine: String, system: GuestOperatingSystem)
     // A build without the official app's private package, which has no account (ADR-0164).
     case accountUnavailable
     case accountSignInFailed(AccountSignInProblem)
@@ -1123,6 +1125,10 @@ extension ServiceError: CustomStringConvertible {
             Explanation(problem: "\(name) is not a template.", kind: .wrongInput)
         case .imageTransfer(let problem):
             problem.explanation
+        case .snapshotNotPushed(let name, let system):
+            Explanation(
+                problem: "\(name) runs \(system.spoken), whose iCloud identity stays on this Mac, so its snapshots stay "
+                    + "here too.", suggestion: "Push a Windows or Linux machine's snapshot.", kind: .wrongInput)
         case .macOSUpdate(let machine, let problem):
             Self.explain(problem, of: machine)
         case .firmwareUpdate(let machine, let problem):

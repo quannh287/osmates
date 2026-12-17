@@ -49,7 +49,20 @@ public struct PartialPull: Hashable, Sendable {
     }
 }
 
-// The library's side of pushes and pulls (ADR-0186).
+// A snapshot pull staged in its machine's bundle, which the next pull of the same manifest finds again (ADR-0260).
+public struct StagedSnapshotPull: Hashable, Sendable {
+    public var machine: VirtualMachineID
+    public var snapshot: UUID
+    public var digest: OCIDigest
+
+    public init(machine: VirtualMachineID, snapshot: UUID, digest: OCIDigest) {
+        self.machine = machine
+        self.snapshot = snapshot
+        self.digest = digest
+    }
+}
+
+// The library's side of pushes and pulls (ADR-0186, ADR-0260).
 public protocol MachineImageFiles: Sendable {
     // The files a template's image carries, cloned in its bundle and opened: nothing of them stays once they close.
     func open(_ machine: VirtualMachineID, job: JobID) async throws -> any OpenedTemplateFiles
@@ -62,6 +75,21 @@ public protocol MachineImageFiles: Sendable {
     func write(_ data: Data, as chunk: MachineImageChunk, in pull: PartialPull) async throws
     // The folder joins the startup volume's library as the template's bundle.
     func commit(_ pull: PartialPull, as template: MachineConfiguration) async throws
+    // A snapshot's files as a clone of it takes them, with the bundle's firmware.fd where it has none, opened as
+    // `open`'s are; never its memory or screen.
+    func openSnapshot(_ snapshot: UUID, of machine: VirtualMachineID, job: JobID) async throws
+        -> any OpenedTemplateFiles
+    // The snapshot staged in the machine's bundle with each file a clone of the machine's own at the image's size, or
+    // found again as an earlier pull of the same manifest left it; the machine's other pulls' go to the trash.
+    func beginSnapshotPull(
+        _ digest: OCIDigest, files: [MachineImageFile], as snapshot: UUID, into machine: VirtualMachineID
+    ) async throws -> StagedSnapshotPull
+    func holds(_ chunk: MachineImageChunk, in pull: StagedSnapshotPull) async throws -> Bool
+    // A range the image has no layer for, which reads as zeros after.
+    func punch(_ path: String, at offset: UInt64, length: UInt64, in pull: StagedSnapshotPull) async throws
+    func write(_ data: Data, as chunk: MachineImageChunk, in pull: StagedSnapshotPull) async throws
+    // Takes the pull's mark away, which leaves a staged snapshot for the library to commit.
+    func finishSnapshotPull(_ pull: StagedSnapshotPull) async throws
 }
 
 // The repositories the person names for `template list --remote` and the creator, kept by osmatesd; the organization's
