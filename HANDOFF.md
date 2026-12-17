@@ -4,6 +4,55 @@
 > Project: osmates (branch `feat/snapshots-through-registries`)
 > Session summary: Implemented the core of ADR-0260 (`osmates snapshot push|pull` through OCI registries). The app UI and docs are still to do, and the feature still needs a real two-Mac test.
 
+## ⚠️ Update 2026-12-17: the maintainer changed direction (read this first)
+
+Maintainer `datlechin` replied on https://github.com/osmates/osmates/issues/623. Re-read it with:
+
+```sh
+gh api repos/osmates/osmates/issues/623/comments --jq '.[] | "\(.user.login) \(.created_at)\n\(.body)\n---"'
+```
+
+- **Registry transport dropped.** The 11:48 comment says even a "refuse a push when the tag moved" guard races, because the OCI distribution-spec has no conditional manifest PUT (opencontainers/distribution-spec#250).
+- **The maintainer writes the new ADR.** It covers:
+  - an exclusive move through a lease (the other Mac can't start the machine until it is released or taken over);
+  - the lease and chunks in a user-owned S3-compatible bucket (`If-Match` / `If-None-Match`);
+  - everything encrypted on the Mac (TPM state included), with keys wrapped to each Mac's Secure Enclave plus a recovery key;
+  - smaller compressed chunks, and the receiver keeps the last checkpoint's index instead of hashing its disk.
+  - Registries stay for templates only.
+- **So this branch will not merge as is.**
+  - **Stop:** do not build the app UI (Next Steps 3–8 below are on hold) and do not open a PR.
+  - **Keep:** use the branch as a working tool to *measure*.
+  - **Reusable in the new design:** `SnapshotOrigin.pulled`, `pulledMachine` (keeps id + MAC), and the staging and punch logic.
+  - **Gap to fix if this code is reused:** `openSnapshot` must also send `machine-identifier.bin` (`Snapshot.swift:393`). Without it, a Linux VZ machine gets a new identifier on the other Mac.
+- **Earlier review points (10:34)**, in case they still apply:
+  - warn loudly when the pushed manifest can be read without credentials;
+  - a new machine has no Keychain password, so remove any leftover item under that identifier first (ADR-0117 point 9) and require `vm password` before `vm sign-in`.
+
+### What the maintainer asked the user to measure (the real work now)
+
+1. **Two Macs with different chip generations.** Identical Macs prove little: ID_AA64 registers and caches follow the Mac (ADR-0096 point 5).
+   - Check that these survive: Windows activation, Hello PIN, Microsoft account, and BitLocker unlocking without its recovery key.
+   - Also record the bytes each round sends.
+   - Use this branch's `snapshot push|pull` (scenario in Next Steps 2).
+2. **Daily disk churn** (comment of 12:07). Run the maintainer's `disk_churn.py` after each working day for about 3 weeks, through Patch Tuesday on 2027-01-12. At the end, post the lines of `state/summaries.jsonl` to #623.
+   - **Get the script.** Copy it verbatim from the `<details>` block of that comment into its own folder, e.g. `~/disk-churn/disk_churn.py`.
+     - It was reviewed as safe: it opens the disk read-only, refuses anything that isn't a regular file, uses `F_NOCACHE` and the standard library only, and writes only to `state/` beside the script.
+   - **Run it each evening**, with Windows shut down first:
+     ```sh
+     O=/Applications/OSMates.app/Contents/Helpers/osmates   # osmates is not on PATH on the work Mac
+     BUNDLE=$("$O" vm info "Windows 11" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["bundle"])')
+     python3 -I ~/disk-churn/disk_churn.py "$BUNDLE/disk.img" --compress [--note "Windows Update"]
+     ```
+     - Verified on the work Mac: `vm info --json` has a `bundle` key, the bundle ends in `.osmate` (which the script's regex expects), and the machine is named `Windows 11` (64 GiB disk).
+     - To keep the machine running, take a snapshot, run the script on `$BUNDLE/snapshots/<id>/disk.img`, then delete the snapshot.
+   - **Add `--note`** on days with Windows Update, Optimize Drives or a big install.
+   - **Report once:** the Windows build, whether Fast Startup and System Restore are on, and the sizes of `hiberfil.sys` and `pagefile.sys`.
+   - **Never post the `.idx` files** in `state/`: they hold a hash of every 64 KiB block.
+   - **Use one Mac for this.** `state/` lives on whichever Mac runs the script, so the work Mac with `Windows 11` makes sense.
+3. **Offered but not done:**
+   - a `~/disk-churn/run.sh` wrapper with the CLI path and machine name pre-filled;
+   - a reply on #623 accepting the measurements. Draft it, and post it only after the user approves.
+
 ## Goal
 
 Implement `docs/adr/0260-snapshots-through-oci-registries.md`. A person with two Macs should be able to keep using the *same* Windows/Linux machine on either Mac:
