@@ -6,7 +6,11 @@ Install the tools and configure signing before you [build OSMates](building.md).
 
 You need macOS 27 on an Apple silicon Mac, where every suite runs, Xcode 27.1 or later with Swift 6.4, [rustup](https://rustup.rs) for the guest agent, and
 autoconf, automake and libtool (`brew install autoconf automake libtool`), with which the first build makes libtpms
-for the engine's TPM ([ADR-0022](../adr/0022-hypervisor-tpm.md)). The first build downloads llvm-mingw, about
+for the engine's TPM ([ADR-0022](../adr/0022-hypervisor-tpm.md)). Homebrew's libtool keeps its macros out of
+`aclocal`'s default search path, so without `ACLOCAL_PATH="/opt/homebrew/opt/libtool/share/aclocal:$ACLOCAL_PATH"`
+and `LIBTOOLIZE=glibtoolize` in your shell, libtpms's `autogen.sh` fails with "Libtool library used but 'LIBTOOL' is
+undefined" and the build script hides it behind suppressed output; `make build` then fails inside OpenSSL's own
+`mkinstallvars.pl` noise with no clear cause. The first build downloads llvm-mingw, about
 125 MB, into `.build/` to link the agent for Windows; `make lint` fetches it too, since the agent's build script
 compiles its version resource with llvm-mingw's `windres` and takes the product version from `MARKETING_VERSION` in
 `Configs/Shared.xcconfig`
