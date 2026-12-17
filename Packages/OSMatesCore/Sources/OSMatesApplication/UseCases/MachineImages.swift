@@ -7,13 +7,13 @@ import OSMatesDomain
 // (ADR-0186).
 public struct MachineImages: Sendable {
     let supervisor: VirtualMachineSupervisor
-    private let files: any MachineImageFiles
+    let files: any MachineImageFiles
     let registries: any ImageRegistries
     // The person's repositories for listing; the organization's key wins over them (ADR-0197).
     let repositories: (any ImageRepositorySettings)?
-    private let now: @Sendable () -> Date
+    let now: @Sendable () -> Date
     // The size of the ranges a push sends; a pull takes the one its image's config gives.
-    private let chunkSize: UInt64
+    let chunkSize: UInt64
 
     public init(
         supervisor: VirtualMachineSupervisor, files: any MachineImageFiles, registries: any ImageRegistries,
@@ -36,14 +36,27 @@ public struct MachineImages: Sendable {
         async throws -> ImagePushResult
     {
         try await supervisor.editions.require(.templatePush, .add)
-        let clock = ContinuousClock()
-        let started = clock.now
         let files = files
         let (template, opened) = try await supervisor.openTemplate(named: request.template) { machine in
             try await files.open(machine.id, job: job)
         }
-        let reference = try Self.checked(request.reference).tagged
-        let registry = registries.repository(reference, credential: request.credential)
+        // The template's own date, so that pushing it again gives the same manifest.
+        return try await send(
+            opened, of: template.name, to: request.reference, credential: request.credential,
+            publisher: request.publisher, created: template.templateSince ?? template.createdAt, progress: progress
+        ) { MachineImageConfig(machine: template.forImage(), files: $0, chunkSize: $1) }
+    }
+
+    // Each range the registry lacks, the config, then the manifest, which names them all.
+    func send(
+        _ opened: any OpenedTemplateFiles, of name: String, to requested: RegistryReference,
+        credential: RegistryCredential?, publisher: String?, created: Date,
+        progress: @escaping FileTransfers.Progress, config: (_ files: [MachineImageFile], _ chunkSize: UInt64) -> MachineImageConfig
+    ) async throws -> ImagePushResult {
+        let clock = ContinuousClock()
+        let started = clock.now
+        let reference = try Self.checked(requested).tagged
+        let registry = registries.repository(reference, credential: credential)
         let total = opened.files.reduce(UInt64(0)) { $0 + $1.size }
         await progress(JobProgress(fraction: 0, message: ImagePushResult.progress(0, of: total)))
         var chunks: [MachineImageChunk] = []
@@ -60,7 +73,7 @@ public struct MachineImages: Sendable {
                         path: file.path, offset: range.offset, length: range.length, digest: OCIDigest.of(data))
                     manifestBytes += try encoder.encode(chunk.descriptor).count + 1
                     guard manifestBytes <= MachineImageFormat.largestManifest else {
-                        throw ServiceError.imageTransfer(.tooLarge(template: template.name, bytes: total))
+                        throw ServiceError.imageTransfer(.tooLarge(template: name, bytes: total))
                     }
                     if try await !registry.hasBlob(chunk.digest) {
                         try await registry.upload(data, digest: chunk.digest)
@@ -76,28 +89,24 @@ public struct MachineImages: Sendable {
                         message: ImagePushResult.progress(done, of: total)))
             }
         }
-        let layout = MachineImageLayout(
-            config: MachineImageConfig(machine: template.forImage(), files: opened.files, chunkSize: chunkSize),
-            chunks: chunks)
-        let config = try layout.config.encoded()
-        let configDigest = OCIDigest.of(config)
+        let layout = MachineImageLayout(config: config(opened.files, chunkSize), chunks: chunks)
+        let configData = try layout.config.encoded()
+        let configDigest = OCIDigest.of(configData)
         if try await !registry.hasBlob(configDigest) {
-            try await registry.upload(config, digest: configDigest)
+            try await registry.upload(configData, digest: configDigest)
         }
-        // The template's own date, so that pushing it again gives the same manifest.
         let manifest = try layout.manifest(
             config: OCIDescriptor(
-                mediaType: MachineImageFormat.configMediaType, digest: configDigest, size: UInt64(config.count)),
-            created: template.templateSince ?? template.createdAt,
-            publisher: request.publisher.flatMap(ImagePushRequest.checkedPublisher)
+                mediaType: MachineImageFormat.configMediaType, digest: configDigest, size: UInt64(configData.count)),
+            created: created, publisher: publisher.flatMap(ImagePushRequest.checkedPublisher)
         ).encoded()
         guard manifest.count <= MachineImageFormat.largestManifest else {
-            throw ServiceError.imageTransfer(.tooLarge(template: template.name, bytes: total))
+            throw ServiceError.imageTransfer(.tooLarge(template: name, bytes: total))
         }
         try await registry.putManifest(
             manifest, mediaType: OCIMediaType.imageManifest, tag: reference.tag ?? RegistryReference.defaultTag)
         return ImagePushResult(
-            template: template.name, reference: reference.description, digest: OCIDigest.of(manifest).description,
+            template: name, reference: reference.description, digest: OCIDigest.of(manifest).description,
             chunks: chunks.count, uploadedChunks: uploaded, uploadedBytes: uploadedBytes, size: layout.bytes,
             elapsed: Milliseconds(clock.now - started))
     }
@@ -107,6 +116,57 @@ public struct MachineImages: Sendable {
     {
         let clock = ContinuousClock()
         let started = clock.now
+        let fetched = try await fetch(request, progress: progress)
+        let (layout, shown) = (fetched.layout, fetched.shown)
+        guard let name = request.name ?? fetched.reference.suggestedName else {
+            throw ServiceError.invalidInput("\(fetched.reference.repository) gives no machine name: name the template.")
+        }
+        let library = supervisor.library
+        // Held until the image is in, so that no machine takes either name meanwhile (ADR-0235).
+        let names = try await library.reserveNames(name, system: layout.config.machine.operatingSystem)
+        let template = layout.config.machine.pulledTemplate(
+            named: names, from: fetched.reference, digest: fetched.digest, at: now(), signedBy: fetched.signer,
+            publisher: Self.publisher(of: fetched.manifest))
+        do {
+            try await checked(template)
+            let result = try await receive(
+                layout, as: template, digest: fetched.digest, reference: shown, from: fetched.registry,
+                progress: progress)
+            await library.releaseNames(names)
+            return ImagePullResult(
+                template: MachineDetails(template), reference: shown, digest: fetched.digest.description,
+                chunks: layout.chunks.count, downloadedChunks: result.chunks, downloadedBytes: result.bytes,
+                elapsed: Milliseconds(clock.now - started))
+        } catch {
+            await library.releaseNames(names)
+            throw error
+        }
+    }
+
+    // A pulled machine's settings as this library takes them.
+    func checked(_ machine: MachineConfiguration) async throws {
+        do {
+            try machine.validate()
+            try supervisor.library.checkLimits(of: machine)
+        } catch let error as ServiceError {
+            throw error
+        } catch {
+            throw ServiceError.invalidSpecification(String(describing: error))
+        }
+    }
+
+    // What a registry's manifest and config give, checked whole, and the registry they came from.
+    struct Fetched {
+        var registry: any ImageRegistry
+        var reference: RegistryReference
+        var shown: String
+        var digest: OCIDigest
+        var manifest: OCIManifest
+        var layout: MachineImageLayout
+        var signer: ImageSigningKey?
+    }
+
+    func fetch(_ request: ImagePullRequest, progress: @escaping FileTransfers.Progress) async throws -> Fetched {
         let reference = try Self.checked(request.reference)
         let shown = reference.description
         // The organization's keys apply in every edition, before anything is asked of the registry (ADR-0197).
@@ -138,42 +198,14 @@ public struct MachineImages: Sendable {
         } catch {
             throw ServiceError.imageTransfer(error)
         }
-        guard let name = request.name ?? reference.suggestedName else {
-            throw ServiceError.invalidInput("\(reference.repository) gives no machine name: name the template.")
-        }
-        let library = supervisor.library
-        // Held until the image is in, so that no machine takes either name meanwhile (ADR-0235).
-        let names = try await library.reserveNames(name, system: layout.config.machine.operatingSystem)
-        let template = layout.config.machine.pulledTemplate(
-            named: names, from: reference, digest: fetched.digest, at: now(), signedBy: signer,
-            publisher: Self.publisher(of: manifest))
-        do {
-            try template.validate()
-            try supervisor.library.checkLimits(of: template)
-        } catch let error as ServiceError {
-            await library.releaseNames(names)
-            throw error
-        } catch {
-            await library.releaseNames(names)
-            throw ServiceError.invalidSpecification(String(describing: error))
-        }
-        do {
-            let result = try await receive(
-                layout, as: template, digest: fetched.digest, reference: shown, from: registry, progress: progress)
-            await library.releaseNames(names)
-            return ImagePullResult(
-                template: MachineDetails(template), reference: shown, digest: fetched.digest.description,
-                chunks: layout.chunks.count, downloadedChunks: result.chunks, downloadedBytes: result.bytes,
-                elapsed: Milliseconds(clock.now - started))
-        } catch {
-            await library.releaseNames(names)
-            throw error
-        }
+        return Fetched(
+            registry: registry, reference: reference, shown: shown, digest: fetched.digest, manifest: manifest,
+            layout: layout, signer: signer)
     }
 
     // A chunk an earlier pull wrote is read back before it counts.
-    private func receive(
-        _ layout: MachineImageLayout, as template: MachineConfiguration, digest: OCIDigest, reference: String,
+    func receive(
+        _ layout: MachineImageLayout, as machine: MachineConfiguration, digest: OCIDigest, reference: String,
         from registry: any ImageRegistry, progress: @escaping FileTransfers.Progress
     ) async throws -> (chunks: Int, bytes: UInt64) {
         let pull = try await files.beginPull(digest, files: layout.config.files)
@@ -209,12 +241,12 @@ public struct MachineImages: Sendable {
                     message: ImagePullResult.progress(done, of: total)))
         }
         let files = files
-        try await supervisor.joinPulledTemplate(template) { try await files.commit(pull, as: template) }
+        try await supervisor.joinPulled(machine) { try await files.commit(pull, as: machine) }
         return (chunks, bytes)
     }
 
     // A request's name is read again as the grammar reads it, whatever client sent it.
-    private static func checked(_ reference: RegistryReference) throws -> RegistryReference {
+    static func checked(_ reference: RegistryReference) throws -> RegistryReference {
         guard (try? RegistryReference(parsing: reference.description)) == reference else {
             throw ServiceError.invalidInput("\(reference) is not an image's name.")
         }

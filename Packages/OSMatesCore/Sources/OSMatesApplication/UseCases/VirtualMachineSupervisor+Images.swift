@@ -22,12 +22,10 @@ extension VirtualMachineSupervisor {
         return (machine, try await open(machine))
     }
 
-    // Its files join the library, and its clients hear of it as of a creation's machine.
-    func joinPulledTemplate(_ template: MachineConfiguration, _ commit: @Sendable () async throws -> Void)
-        async throws
-    {
+    // A pulled template's or machine's files join the library, and its clients hear of it as of a creation's machine.
+    func joinPulled(_ machine: MachineConfiguration, _ commit: @Sendable () async throws -> Void) async throws {
         try await commit()
-        await library.joinedPulledTemplate(template)
-        append(.created, for: template.id, name: template.name, configuration: template)
+        await library.joinedPulledTemplate(machine)
+        append(.created, for: machine.id, name: machine.name, configuration: machine)
     }
 }
