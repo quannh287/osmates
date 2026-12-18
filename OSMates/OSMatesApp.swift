@@ -49,6 +49,7 @@ struct OSMatesApp: App {
     @State private var agentApps: AgentAppsModel
     @State private var permissions: PermissionsModel
     @State private var credentials: CredentialsModel
+    @State private var recoveryKey: RecoveryKeyModel
     @State private var activity: ActivityModel
     @State private var recordings: RecordingsModel
     @State private var registration: ServiceRegistration
@@ -147,6 +148,7 @@ struct OSMatesApp: App {
         _agentApps = State(initialValue: agentApps)
         _permissions = State(initialValue: PermissionsModel(access: service))
         _credentials = State(initialValue: CredentialsModel(service: service))
+        _recoveryKey = State(initialValue: RecoveryKeyModel(service: service))
         let activity = ActivityModel(
             audit: Self.activityTrail(service: service), machines: service, recordings: service,
             words: ActivityWords.rowWords)
@@ -422,6 +424,7 @@ struct OSMatesApp: App {
                     .environment(Self.updater)
                     .environment(permissions)
                     .environment(credentials)
+                    .environment(recoveryKey)
                     .environment(activity)
                     .environment(recordings)
                     .environment(account)
@@ -490,8 +493,7 @@ struct OSMatesApp: App {
             CloudConsentWindow()
                 .environment(cloudConsents)
         }
-        .defaultSize(width: CloudConsentView.idealSize.width, height: CloudConsentView.idealSize.height)
-        .windowResizability(.contentMinSize)
+        .windowResizability(.contentSize)
         .defaultPosition(.center)
         .restorationBehavior(.disabled)
         .defaultLaunchBehavior(.suppressed)
@@ -593,6 +595,7 @@ struct OSMatesApp: App {
                 .environment(agentApps)
                 .environment(account)
                 .environment(managedPolicy)
+                .environment(recoveryKey)
         }
         .windowResizability(.contentSize)
         .defaultSize(SettingsWindowSize.ideal)

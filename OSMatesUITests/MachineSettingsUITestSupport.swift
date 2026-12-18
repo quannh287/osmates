@@ -36,6 +36,14 @@ enum MachineSettingsUITestSupport {
         element.click()
     }
 
+    // An item of a pane's pop-up button.
+    @MainActor
+    static func choose(_ title: String, from identifier: String, in window: XCUIElement) {
+        let popUp = window.popUpButtons[identifier]
+        click(popUp, in: window)
+        popUp.menuItems[title].click()
+    }
+
     @MainActor
     static func egress(of name: String) throws -> EgressStatus {
         try JSONDecoder().decode(
@@ -60,7 +68,8 @@ enum MachineSettingsUITestSupport {
     static func clone(_ variable: String, _ purpose: String, as name: String) throws {
         let source = ProcessInfo.processInfo.environment[variable] ?? ""
         try XCTSkipIf(source.isEmpty, "\(variable) names \(purpose)")
-        try UITestSupport.osmates("vm", "clone", source, name)
+        // A macOS source has no TPM and ignores the choice.
+        try UITestSupport.osmates("vm", "clone", source, name, "--tpm", "copy")
         try UITestSupport.osmates("vm", "set", name, "--mute", "--no-microphone")
     }
 

@@ -38,6 +38,8 @@ struct LibraryView: View {
     // A question's link that came before the library met osmatesd, for the copy that runs it.
     @State private var unshownQuestion: URL?
     @State private var unopenedBundle: URL?
+    // The recovery key's offer, once the creator it may come with has closed (ADR-0260 point 15).
+    @State private var recoveryKeyOffer: RecoveryKeyOffer?
 
     var body: some View {
         LibraryShell(
@@ -70,7 +72,7 @@ struct LibraryView: View {
             MachineCreatorSheet()
         }
         .sheet(isPresented: Binding(get: { update.isSheetShown }, set: { if !$0 { update.later() } })) {
-            UpdateSheet()
+            FinishUpdatingView()
         }
         .sheet(isPresented: Binding(get: { requests.moveSheet != nil }, set: { if !$0 { requests.endMoveSheet() } })) {
             if let id = requests.moveSheet, let entry = model.items.first(where: { $0.id == id }) {
@@ -93,9 +95,14 @@ struct LibraryView: View {
         }
         .sheet(isPresented: Binding(get: { diagnostics != nil }, set: { if !$0 { diagnostics = nil } })) {
             if let diagnostics {
-                DiagnosticsSheet(model: diagnostics)
+                DiagnosticsView(model: diagnostics)
             }
         }
+        .sheet(item: $recoveryKeyOffer) { offer in
+            RecoveryKeySheet(offer: offer)
+        }
+        .onChange(of: model.recoveryKeyOffer, initial: true) { offerRecoveryKey() }
+        .onChange(of: showsCreator) { offerRecoveryKey() }
         // Help > Collect Diagnostics…, with the selected machine (ADR-0100 point 14).
         .onChange(of: requests.diagnostics, initial: true) { _, asked in
             if asked {
@@ -365,6 +372,11 @@ struct LibraryView: View {
             let selected = model.selectedItem.flatMap { $0.isCreation ? nil : $0.name }
             diagnostics = diagnosticsFactory.model(machine: selected)
         }
+    }
+
+    private func offerRecoveryKey() {
+        guard !showsCreator, recoveryKeyOffer == nil, let offer = model.recoveryKeyOffer else { return }
+        recoveryKeyOffer = offer
     }
 
     private func needsFile(_ action: RecoveryAction) -> Bool {

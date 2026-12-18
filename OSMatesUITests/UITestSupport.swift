@@ -181,6 +181,14 @@ enum UITestSupport {
         app.windows.matching(NSPredicate(format: "identifier BEGINSWITH %@", "machine-settings")).firstMatch
     }
 
+    // Opens a dialog's one disclosure.
+    @MainActor
+    static func disclose(in container: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        let triangle = container.disclosureTriangles.firstMatch
+        XCTAssertTrue(triangle.waitForExistence(timeout: 10), "the disclosure", file: file, line: line)
+        triangle.click()
+    }
+
     // XCTest probes hundreds of points around a control out of view, a minute each (ADR-0047 point 16).
     @MainActor
     static func reveal(
@@ -570,7 +578,7 @@ enum UITestSupport {
     // A clone of the stopped Windows machine `source`, started, signed in and with the input recorder in its desktop;
     // returns the recorder's job. The test deletes the clone.
     static func windowsClone(of source: String, named name: String) throws -> String {
-        try osmates("vm", "clone", source, name)
+        try osmates("vm", "clone", source, name, "--tpm", "copy")
         try osmates("vm", "start", name, "--wait", "agent")
         try signIn(name)
         let script = FileManager.default.temporaryDirectory.appending(path: "\(name)-recorder.ps1")

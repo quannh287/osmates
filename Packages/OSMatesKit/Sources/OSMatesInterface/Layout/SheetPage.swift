@@ -8,9 +8,11 @@ enum SheetWidth {
 }
 
 // A dialog's content and its floating buttons: as tall as what it holds, also as that grows, and scrolling once the
-// screen has no more room. A notice stays above the buttons however far the content scrolled (ADR-0259).
+// screen, or the window a sheet hangs from, has no more room. A notice stays above the buttons however far the content
+// scrolled (ADR-0259).
 struct SheetPage<Content: View, Notice: View, Leading: View, Buttons: View>: View {
     private let width: CGFloat
+    private let isWindow: Bool
     private let content: Content
     private let notice: Notice
     private let leading: Leading
@@ -19,11 +21,12 @@ struct SheetPage<Content: View, Notice: View, Leading: View, Buttons: View>: Vie
     @State private var barHeight: CGFloat = 0
 
     init(
-        width: CGFloat = SheetWidth.regular, @ViewBuilder content: () -> Content,
+        width: CGFloat = SheetWidth.regular, isWindow: Bool = false, @ViewBuilder content: () -> Content,
         @ViewBuilder notice: () -> Notice = { EmptyView() }, @ViewBuilder leading: () -> Leading = { EmptyView() },
         @ViewBuilder buttons: () -> Buttons
     ) {
         self.width = width
+        self.isWindow = isWindow
         self.content = content()
         self.notice = notice()
         self.leading = leading()
@@ -63,7 +66,14 @@ struct SheetPage<Content: View, Notice: View, Leading: View, Buttons: View>: Vie
             }
         }
         .frame(minWidth: width, idealWidth: width, maxWidth: width)
-        .frame(height: contentHeight.map { min($0 + barHeight, Self.tallest) })
+        // A sheet's ideal height sizes it, and where the system makes it shorter the content scrolls under the
+        // buttons. A window of its own sizes to its content's minimum, so it holds the whole height.
+        .frame(minHeight: isWindow ? height : nil, idealHeight: height, maxHeight: height)
+        .presentationSizing(.fitted)
+    }
+
+    private var height: CGFloat? {
+        contentHeight.map { min($0 + barHeight, Self.tallest) }
     }
 
     // A window's title bar and the menu bar stay in reach.

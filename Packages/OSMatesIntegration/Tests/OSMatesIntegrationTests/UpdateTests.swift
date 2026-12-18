@@ -158,7 +158,9 @@ extension IntegrationTests {
             // The finish loaded B's job anew, so launchd counts its runs from 0.
             let login = try await environment.loginJobEnded(after: 0)
             #expect(login.parentBundleVersion == swap.nextVersion, "registered from B: \(login)")
-            #expect(login.programIdentifier?.hasPrefix("Contents/Helpers/osmatesd") == true, "\(login)")
+            #expect(
+                login.programIdentifier?.hasPrefix("Contents/Helpers/osmatesd.app/Contents/MacOS/osmatesd") == true,
+                "\(login)")
             #expect(login.lastExit == "0", "\(login)")
             #expect(
                 try await environment.eventually(timeout: .seconds(15)) {
@@ -431,7 +433,7 @@ extension IntegrationTests {
             defer { swap.restore() }
             let earlier = swap.current
             let name = "it-upd-windows-\(UUID().uuidString.prefix(6).lowercased())"
-            try earlier.run(earlier.cli, "vm", "clone", base, name, "--clipboard", "off")
+            try earlier.run(earlier.cli, "vm", "clone", base, name, "--clipboard", "off", "--tpm", "copy")
             defer { swap.delete(name) }
             // The earlier build suspends no Windows machine with 3D (ADR-0193, before ADR-0248).
             try earlier.run(earlier.cli, "vm", "set", name, "--no-3d")
